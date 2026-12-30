@@ -1,0 +1,38 @@
+name: Build plugin
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, windows, darwin]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: ui
+      - if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: |
+          go test -race ./...
+          go vet ./...
+          python3 scripts/smoke.py
+      - run: python3 scripts/package.py --os ${{ matrix.os }} --arch ${{ matrix.arch }}
+      - if: matrix.os == 'linux' && matrix.arch == 'amd64'
+        run: go run ./cmd/check-package dist/ssh-0.1.0-linux-amd64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssh-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*.zip

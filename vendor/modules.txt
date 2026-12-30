@@ -1,0 +1,5 @@
+# cnb.cool/knoup.cn/dockyard v0.0.0-20261230162501-9ac348f7372c
+## explicit; go 1.24.0
+cnb.cool/knoup.cn/dockyard/pkg/installation
+cnb.cool/knoup.cn/dockyard/pkg/plugin
+cnb.cool/knoup.cn/dockyard/pkg/uibridge

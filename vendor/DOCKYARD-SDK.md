@@ -1,0 +1,1 @@
+Vendored from https://cnb.cool/knoup.cn/dockyard at commit 9ac348f7372c59b6677ce7e4737f162caf24b614 (2026-12-30). Includes the official plugin protocol, UI bridge and package installer. Source files are retained unchanged.

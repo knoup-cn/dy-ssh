@@ -1,0 +1,13 @@
+{
+  "id": "ssh", "name": "SSH 连接", "version": "0.1.0",
+  "description": "管理保存的 SSH 连接，识别 WSL2，并在系统终端中连接。",
+  "runtime": {"type": "process", "command": "dockyard-ssh"},
+  "capabilities": [{"name": "ssh", "methods": ["ssh.list", "ssh.save", "ssh.delete", "ssh.command", "ssh.open", "ssh.environment", "ssh.openWSL"]}],
+  "permissions": [
+    {"name":"filesystem.read","description":"读取保存的连接和本机 WSL 环境信息"},
+    {"name":"filesystem.write","description":"在插件数据目录保存连接，不保存密码或私钥内容"},
+    {"name":"process.exec","description":"识别 WSL 发行版并启动系统终端和 OpenSSH"},
+    {"name":"network.connect","description":"通过系统 OpenSSH 连接远程服务器"}
+  ],
+  "ui": {"views": [{"id":"main","title":"SSH 连接","entry":"index.html"}]}
+}
