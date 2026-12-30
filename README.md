@@ -55,6 +55,21 @@ python3 scripts/preview.py
 go run ./cmd/check-package dist/ssh-0.1.0-linux-amd64.zip
 ```
 
+## GitHub CI：打标签生成安装包
+
+[Build plugin 工作流](.github/workflows/build.yml) 在推送到 `main`、提交 Pull Request，以及推送 `v*` 标签时自动运行。发布当前版本的构建产物：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+推送标签后，GitHub Actions 自动构建 UI，并生成 Linux、Windows、macOS 的 amd64 / arm64 共六个安装包；Linux amd64 任务还会执行 Go 测试、静态检查、真实进程协议测试和临时安装验证。
+
+构建完成后，进入仓库 **Actions → Build plugin → 对应标签的运行记录 → Artifacts**，下载对应平台的 `ssh-<os>-<arch>` 产物。解压下载的 artifact ZIP 后，得到可交给 Dockyard 安装的 `ssh-0.1.0-<os>-<arch>.zip`。
+
+当前清单和打包文件名使用版本 `0.1.0`；后续打新版本标签前，应同步更新 `plugin.json`、`ui/package.json`、`scripts/package.py` 和工作流中的版本路径，使标签与安装包版本一致。
+
 ## 持久化与 RPC
 
 连接存放在 `DOCKYARD_PLUGIN_DATA_DIR/connections.json`，文件权限为 `0600`；更新通过同目录临时文件和 rename 提交，进程内并发更新由互斥锁保护。缺少宿主数据目录会返回明确错误，不写入安装目录。
