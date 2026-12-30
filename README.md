@@ -57,18 +57,26 @@ go run ./cmd/check-package dist/ssh-0.1.0-linux-amd64.zip
 
 ## GitHub CI：打标签生成安装包
 
-[Build plugin 工作流](.github/workflows/build.yml) 在推送到 `main`、提交 Pull Request，以及推送 `v*` 标签时自动运行。发布当前版本的构建产物：
+[Build plugin 工作流](.github/workflows/build.yml) 在推送到 `main`、提交 Pull Request，以及推送 `v*` 标签时自动运行。每个插件必须提供此 CI 和标签发布流程。发布前同步更新 `plugin.json` 与 `ui/package.json` 的版本，推送代码后再推送对应标签；当前版本的命令：
 
 ```bash
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-推送标签后，GitHub Actions 自动构建 UI，并生成 Linux、Windows、macOS 的 amd64 / arm64 共六个安装包；Linux amd64 任务还会执行 Go 测试、静态检查、真实进程协议测试和临时安装验证。
+推送标签后，GitHub Actions 先核对标签与 `plugin.json` 的版本一致，再自动构建 UI，并生成 Linux、Windows、macOS 的 amd64 / arm64 共六个安装包；Linux amd64 任务还会执行 Go 测试、静态检查、真实进程协议测试和临时安装验证。
+
+六个平台全部构建成功后，CI 自动创建对应标签的稳定 [GitHub Release](https://github.com/knoup-cn/dy-ssh/releases)，并上传六个安装包，可直接下载对应 ZIP 交给 Dockyard 安装。
 
 构建完成后，进入仓库 **Actions → Build plugin → 对应标签的运行记录 → Artifacts**，下载对应平台的 `ssh-<os>-<arch>` 产物。解压下载的 artifact ZIP 后，得到可交给 Dockyard 安装的 `ssh-0.1.0-<os>-<arch>.zip`。
 
-当前清单和打包文件名使用版本 `0.1.0`；后续打新版本标签前，应同步更新 `plugin.json`、`ui/package.json`、`scripts/package.py` 和工作流中的版本路径，使标签与安装包版本一致。
+打包文件名从 `plugin.json` 的 id 和版本生成，后续版本沿用同一 CI，不需要修改工作流中的版本路径。
+
+## 发布后同步 Dockyard-hub
+
+推送插件源码后必须同步核对 [knoup-cn/Dockyard-hub](https://github.com/knoup-cn/Dockyard-hub)。新增插件或发布新版本时，等待标签 CI、稳定 Release 和安装包可用，再新增或更新 hub 的 `dockyard-source.json`：`id` 为 `ssh`，`repository` 为 `knoup-cn/dy-ssh`，`tag` 指向实际发布的版本。同时更新 hub README 的应用列表，并验证目录能解析到该 Release 的平台安装包。
+
+完成源码推送、标签 CI、Release 发布和 hub 更新才算完成发布交付。Hub 同步由发布者执行；当前插件工作流负责本仓库的构建和 Release 发布。
 
 ## 持久化与 RPC
 

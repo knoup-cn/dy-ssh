@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['go','build','-buildvcs=false','-trimpath','-ldflags=-s -w','-o',str(target),'.'], cwd=root, env=env, check=True)
     manifest = json.loads((root / 'plugin.json').read_text())
     manifest['runtime']['command'] = binary
-    archive = dest / f'ssh-0.1.0-{a.os}-{a.arch}.zip'
+    archive = dest / f"{manifest['id']}-{manifest['version']}-{a.os}-{a.arch}.zip"
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
         z.write(target, binary)
         z.writestr('plugin.json', json.dumps(manifest, ensure_ascii=False, indent=2))
