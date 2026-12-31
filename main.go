@@ -1,11 +1,11 @@
 package main
 
 import (
-	"cnb.cool/knoup.cn/dockyard/pkg/plugin"
-	"cnb.cool/knoup.cn/dockyard/pkg/uibridge"
 	"context"
 	"embed"
 	"encoding/json"
+	"github.com/knoup-cn/dockyard/pkg/plugin"
+	"github.com/knoup-cn/dockyard/pkg/uibridge"
 	"io/fs"
 	"log"
 	"os"

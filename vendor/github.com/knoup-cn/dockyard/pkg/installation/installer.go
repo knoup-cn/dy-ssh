@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"cnb.cool/knoup.cn/dockyard/pkg/plugin"
+	"github.com/knoup-cn/dockyard/pkg/plugin"
 )
 
 const maxExtractedSize = 512 << 20

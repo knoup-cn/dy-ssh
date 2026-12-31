@@ -1,11 +1,11 @@
 package main
 
 import (
-	"cnb.cool/knoup.cn/dockyard/pkg/plugin"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/knoup-cn/dockyard/pkg/plugin"
 	"os"
 	"path/filepath"
 	"strings"

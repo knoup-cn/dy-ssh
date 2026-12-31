@@ -1,8 +1,8 @@
 package main
 
 import (
-	"cnb.cool/knoup.cn/dockyard/pkg/installation"
 	"fmt"
+	"github.com/knoup-cn/dockyard/pkg/installation"
 	"os"
 )
 

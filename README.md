@@ -2,7 +2,7 @@
 
 最小版独立应用：打开页面直接展示本机保存的 SSH 连接，提供新建、编辑、删除、搜索、分组和收藏。点击连接，在系统终端中运行 OpenSSH；也可通过宿主剪贴板复制命令。密码输入和主机指纹确认由 OpenSSH 在终端中完成，插件仅保存连接参数与私钥路径。
 
-遵循 [Dockyard plugin skill](https://cnb.cool/knoup.cn/dockyard/-/blob/main/skills/dockyard-plugin/SKILL.md)。业务与 UI 资源通过宿主 stdio JSON-RPC 提供，不启动产品 HTTP 服务，不修改宿主。
+遵循 [Dockyard plugin skill](https://github.com/knoup-cn/dockyard/blob/main/skills/dockyard-plugin/SKILL.md)。业务与 UI 资源通过宿主 stdio JSON-RPC 提供，不启动产品 HTTP 服务，不修改宿主。
 
 ## 技术选择
 
@@ -21,7 +21,7 @@
 
 ## 开发和打包
 
-需要 Go 1.24+、Node 22+、Python 3。Dockyard SDK 固定为提交 `9ac348f7372c59b6677ce7e4737f162caf24b614`，随源码存放在 `vendor/`，默认构建无需相邻 Dockyard 目录。安装 ZIP 不依赖源码或本机 SDK。
+需要 Go 1.24+、Node 22+、Python 3。Dockyard SDK 固定为 `v0.2.0`，随源码存放在 `vendor/`，默认构建无需相邻 Dockyard 目录。安装 ZIP 不依赖源码或本机 SDK。
 
 ```bash
 cd ui

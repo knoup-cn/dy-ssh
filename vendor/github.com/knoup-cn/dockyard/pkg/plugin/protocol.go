@@ -42,6 +42,7 @@ const (
 	ErrCodeBusy            = -32002 // 并发或 pending 超过上限
 	ErrCodeMessageTooLarge = -32003 // 单行消息超过大小上限
 	ErrCodeCanceled        = -32005 // 调用被取消或超时（宿主桥接层使用）
+	ErrCodeStreamOverflow  = -32006 // 流式增量缓冲溢出，调用已被宿主取消
 	ErrCodeTransport       = -32099 // 客户端内部使用：子进程通道不可用
 )
 
@@ -221,7 +222,8 @@ type Server struct {
 	mu      sync.RWMutex
 	methods map[string]Handler
 
-	maxMessageBytes int
+	configMu        sync.RWMutex
+	maxMessageBytes atomic.Int64
 	slots           chan struct{}
 
 	inflightMu sync.Mutex
@@ -232,14 +234,14 @@ type Server struct {
 // NewServer 创建服务端，并注册内置的 rpc.ping 与 rpc.cancel 方法。
 func NewServer(in io.Reader, out io.Writer) *Server {
 	s := &Server{
-		in:              in,
-		out:             out,
-		methods:         make(map[string]Handler),
-		maxMessageBytes: DefaultMaxMessageBytes,
-		slots:           make(chan struct{}, DefaultMaxConcurrentHandlers),
-		inflight:        make(map[string]context.CancelFunc),
-		streams:         make(map[string]context.CancelFunc),
+		in:       in,
+		out:      out,
+		methods:  make(map[string]Handler),
+		slots:    make(chan struct{}, DefaultMaxConcurrentHandlers),
+		inflight: make(map[string]context.CancelFunc),
+		streams:  make(map[string]context.CancelFunc),
 	}
+	s.maxMessageBytes.Store(DefaultMaxMessageBytes)
 	s.Handle(MethodPing, func(context.Context, json.RawMessage) (any, error) {
 		return map[string]any{"pong": true}, nil
 	})
@@ -252,7 +254,14 @@ func (s *Server) SetMaxMessageBytes(n int) {
 	if n <= 0 {
 		n = DefaultMaxMessageBytes
 	}
-	s.maxMessageBytes = n
+	s.maxMessageBytes.Store(int64(n))
+}
+
+func (s *Server) maxMessageBytesValue() int {
+	if n := int(s.maxMessageBytes.Load()); n > 0 {
+		return n
+	}
+	return DefaultMaxMessageBytes
 }
 
 // SetMaxConcurrentHandlers 设置并发 Handler 上限；<=0 表示使用默认值。
@@ -260,7 +269,9 @@ func (s *Server) SetMaxConcurrentHandlers(n int) {
 	if n <= 0 {
 		n = DefaultMaxConcurrentHandlers
 	}
+	s.configMu.Lock()
 	s.slots = make(chan struct{}, n)
+	s.configMu.Unlock()
 }
 
 // Handle 注册方法处理器。重复注册会覆盖之前的处理器。
@@ -347,8 +358,9 @@ func (s *Server) writeNotification(method string, params any) error {
 	if err != nil {
 		return fmt.Errorf("encode notification %s: %w", method, err)
 	}
-	if s.maxMessageBytes > 0 && len(line)+1 > s.maxMessageBytes {
-		return fmt.Errorf("notification %s: %w (%d bytes > %d)", method, ErrMessageTooLarge, len(line)+1, s.maxMessageBytes)
+	limit := s.maxMessageBytesValue()
+	if len(line)+1 > limit {
+		return fmt.Errorf("notification %s: %w (%d bytes > %d)", method, ErrMessageTooLarge, len(line)+1, limit)
 	}
 	line = append(line, '\n')
 	s.writeMu.Lock()
@@ -368,12 +380,13 @@ func (s *Server) Serve(ctx context.Context) error {
 
 	r := bufio.NewReader(s.in)
 	for {
-		line, err := readLineLimited(r, s.maxMessageBytes)
+		limit := s.maxMessageBytesValue()
+		line, err := readLineLimited(r, limit)
 		if errors.Is(err, ErrMessageTooLarge) {
 			s.writeResponse(&Response{
 				JSONRPC: JSONRPCVersion,
 				ID:      json.RawMessage("null"),
-				Error:   Errorf(ErrCodeMessageTooLarge, "message exceeds max size %d bytes", s.maxMessageBytes),
+				Error:   Errorf(ErrCodeMessageTooLarge, "message exceeds max size %d bytes", limit),
 			})
 		} else if len(bytes.TrimSpace(line)) > 0 {
 			reqLine := append([]byte(nil), line...)
@@ -536,9 +549,12 @@ func (s *Server) handleLine(ctx context.Context, line []byte) {
 	}
 
 	if req.Method != MethodCancel {
+		s.configMu.RLock()
+		slots := s.slots
+		s.configMu.RUnlock()
 		select {
-		case s.slots <- struct{}{}:
-			defer func() { <-s.slots }()
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
 		default:
 			if !notification {
 				s.writeResponse(&Response{
@@ -614,11 +630,12 @@ func (s *Server) writeResponse(resp *Response) {
 	if err != nil {
 		return
 	}
-	if s.maxMessageBytes > 0 && len(line)+1 > s.maxMessageBytes {
+	limit := s.maxMessageBytesValue()
+	if len(line)+1 > limit {
 		line, err = json.Marshal(&Response{
 			JSONRPC: JSONRPCVersion,
 			ID:      resp.ID,
-			Error:   Errorf(ErrCodeMessageTooLarge, "response exceeds max size %d bytes", s.maxMessageBytes),
+			Error:   Errorf(ErrCodeMessageTooLarge, "response exceeds max size %d bytes", limit),
 		})
 		if err != nil {
 			return
@@ -638,10 +655,24 @@ type CallOptions struct {
 }
 
 type streamSubscription struct {
-	mu       sync.Mutex
-	closed   bool
-	ch       chan StreamDeltaParams
-	overflow bool
+	mu         sync.Mutex
+	closed     bool
+	aborted    bool
+	ch         chan StreamDeltaParams
+	overflowCh chan struct{}
+	stopCh     chan struct{}
+	overflow   bool
+}
+
+func newStreamSubscription(buffer int) *streamSubscription {
+	if buffer <= 0 {
+		buffer = DefaultStreamBuffer
+	}
+	return &streamSubscription{
+		ch:         make(chan StreamDeltaParams, buffer),
+		overflowCh: make(chan struct{}),
+		stopCh:     make(chan struct{}),
+	}
 }
 
 func (s *streamSubscription) send(p StreamDeltaParams) {
@@ -653,8 +684,17 @@ func (s *streamSubscription) send(p StreamDeltaParams) {
 	select {
 	case s.ch <- p:
 	default:
-		s.overflow = true
+		if !s.overflow {
+			s.overflow = true
+			close(s.overflowCh)
+		}
 	}
+}
+
+func (s *streamSubscription) overflowed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.overflow
 }
 
 func (s *streamSubscription) close() {
@@ -664,6 +704,25 @@ func (s *streamSubscription) close() {
 		close(s.ch)
 	}
 	s.mu.Unlock()
+}
+
+func (s *streamSubscription) abort() {
+	s.mu.Lock()
+	if !s.closed {
+		s.closed = true
+		close(s.ch)
+	}
+	if !s.aborted {
+		s.aborted = true
+		close(s.stopCh)
+	}
+	s.mu.Unlock()
+}
+
+// ClientOptions 控制客户端在启动读取循环前的流量限制。
+type ClientOptions struct {
+	MaxMessageBytes int
+	MaxPending      int
 }
 
 // Client 通过成对的 reader/writer 调用 JSON-RPC 方法。
@@ -681,7 +740,7 @@ type Client struct {
 	closeErr error
 	done     chan struct{}
 
-	maxMessageBytes int
+	maxMessageBytes atomic.Int64
 	maxPending      int
 	streamSeq       atomic.Uint64
 
@@ -693,15 +752,26 @@ type Client struct {
 
 // NewClient 创建客户端并启动后台读取循环。
 func NewClient(in io.Reader, out io.Writer) *Client {
-	c := &Client{
-		in:              in,
-		out:             out,
-		pending:         make(map[uint64]chan *Response),
-		streams:         make(map[string]*streamSubscription),
-		done:            make(chan struct{}),
-		maxMessageBytes: DefaultMaxMessageBytes,
-		maxPending:      DefaultMaxPending,
+	return NewClientWithOptions(in, out, ClientOptions{})
+}
+
+// NewClientWithOptions 在启动后台读取循环前应用流量限制配置。
+func NewClientWithOptions(in io.Reader, out io.Writer, opts ClientOptions) *Client {
+	if opts.MaxMessageBytes <= 0 {
+		opts.MaxMessageBytes = DefaultMaxMessageBytes
 	}
+	if opts.MaxPending <= 0 {
+		opts.MaxPending = DefaultMaxPending
+	}
+	c := &Client{
+		in:         in,
+		out:        out,
+		pending:    make(map[uint64]chan *Response),
+		streams:    make(map[string]*streamSubscription),
+		done:       make(chan struct{}),
+		maxPending: opts.MaxPending,
+	}
+	c.maxMessageBytes.Store(int64(opts.MaxMessageBytes))
 	go c.readLoop()
 	return c
 }
@@ -711,7 +781,14 @@ func (c *Client) SetMaxMessageBytes(n int) {
 	if n <= 0 {
 		n = DefaultMaxMessageBytes
 	}
-	c.maxMessageBytes = n
+	c.maxMessageBytes.Store(int64(n))
+}
+
+func (c *Client) maxMessageBytesValue() int {
+	if n := int(c.maxMessageBytes.Load()); n > 0 {
+		return n
+	}
+	return DefaultMaxMessageBytes
 }
 
 // SetMaxPending 设置并发 pending 请求上限；<=0 表示使用默认值。
@@ -744,7 +821,8 @@ type incomingMessage struct {
 func (c *Client) readLoop() {
 	r := bufio.NewReader(c.in)
 	for {
-		line, err := readLineLimited(r, c.maxMessageBytes)
+		limit := c.maxMessageBytesValue()
+		line, err := readLineLimited(r, limit)
 		if len(bytes.TrimSpace(line)) > 0 {
 			if jerr := c.dispatch(line); jerr != nil {
 				c.shutdown(transportErrorf("decode message: %v", jerr))
@@ -753,7 +831,7 @@ func (c *Client) readLoop() {
 		}
 		if err != nil {
 			if errors.Is(err, ErrMessageTooLarge) {
-				c.shutdown(transportErrorf("incoming %w (max %d bytes)", ErrMessageTooLarge, c.maxMessageBytes))
+				c.shutdown(transportErrorf("incoming %w (max %d bytes)", ErrMessageTooLarge, limit))
 			} else if errors.Is(err, io.EOF) {
 				c.shutdown(transportErrorf("connection closed by peer"))
 			} else {
@@ -871,14 +949,15 @@ func (c *Client) CallWithOptions(ctx context.Context, method string, params any,
 	if err != nil {
 		return fmt.Errorf("encode %s request: %w", method, err)
 	}
-	if c.maxMessageBytes > 0 && len(line)+1 > c.maxMessageBytes {
-		return Errorf(ErrCodeMessageTooLarge, "request %s exceeds max message size (%d bytes > %d)", method, len(line)+1, c.maxMessageBytes)
+	limit := c.maxMessageBytesValue()
+	if len(line)+1 > limit {
+		return Errorf(ErrCodeMessageTooLarge, "request %s exceeds max message size (%d bytes > %d)", method, len(line)+1, limit)
 	}
 	line = append(line, '\n')
 
 	var sub *streamSubscription
-	if streamID != "" {
-		sub = &streamSubscription{ch: make(chan StreamDeltaParams, DefaultStreamBuffer)}
+	if streamID != "" && opts.OnDelta != nil {
+		sub = newStreamSubscription(DefaultStreamBuffer)
 	}
 
 	ch := make(chan *Response, 1)
@@ -900,18 +979,31 @@ func (c *Client) CallWithOptions(ctx context.Context, method string, params any,
 	c.mu.Unlock()
 
 	var pumpDone chan struct{}
-	if sub != nil && opts.OnDelta != nil {
+	if sub != nil {
 		pumpDone = make(chan struct{})
 		go func() {
 			defer close(pumpDone)
-			for delta := range sub.ch {
-				opts.OnDelta(delta.Data, delta.Seq)
+			for {
+				select {
+				case <-sub.stopCh:
+					return
+				case delta, ok := <-sub.ch:
+					if !ok {
+						return
+					}
+					select {
+					case <-sub.stopCh:
+						return
+					default:
+					}
+					opts.OnDelta(delta.Data, delta.Seq)
+				}
 			}
 		}()
 	}
 
 	var cleanupOnce sync.Once
-	cleanup := func() {
+	cleanup := func(abort bool, wait bool) {
 		cleanupOnce.Do(func() {
 			c.mu.Lock()
 			delete(c.pending, id)
@@ -920,9 +1012,13 @@ func (c *Client) CallWithOptions(ctx context.Context, method string, params any,
 			}
 			c.mu.Unlock()
 			if sub != nil {
-				sub.close()
+				if abort {
+					sub.abort()
+				} else {
+					sub.close()
+				}
 			}
-			if pumpDone != nil {
+			if wait && pumpDone != nil {
 				<-pumpDone
 			}
 		})
@@ -932,13 +1028,22 @@ func (c *Client) CallWithOptions(ctx context.Context, method string, params any,
 	_, werr := c.out.Write(line)
 	c.writeMu.Unlock()
 	if werr != nil {
-		cleanup()
+		cleanup(false, true)
 		return transportErrorf("send %s request: %v", method, werr)
 	}
 
+	var overflowCh <-chan struct{}
+	if sub != nil {
+		overflowCh = sub.overflowCh
+	}
 	select {
 	case resp := <-ch:
-		cleanup()
+		if sub != nil && sub.overflowed() {
+			cleanup(true, false)
+			c.sendCancel(rawID, streamID, "stream buffer overflow")
+			return Errorf(ErrCodeStreamOverflow, "stream %s: delta buffer overflow", streamID)
+		}
+		cleanup(false, true)
 		if resp.Error != nil {
 			return resp.Error
 		}
@@ -948,14 +1053,18 @@ func (c *Client) CallWithOptions(ctx context.Context, method string, params any,
 			}
 		}
 		return nil
+	case <-overflowCh:
+		cleanup(true, false)
+		c.sendCancel(rawID, streamID, "stream buffer overflow")
+		return Errorf(ErrCodeStreamOverflow, "stream %s: delta buffer overflow", streamID)
 	case <-c.done:
-		cleanup()
+		cleanup(false, true)
 		c.mu.Lock()
 		closeErr := c.closeErr
 		c.mu.Unlock()
 		return transportErrorf("call %s: %w", method, closeErr)
 	case <-ctx.Done():
-		cleanup()
+		cleanup(false, true)
 		c.sendCancel(rawID, streamID, ctx.Err().Error())
 		return fmt.Errorf("call %s: %w", method, ctx.Err())
 	}

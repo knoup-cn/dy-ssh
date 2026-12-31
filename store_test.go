@@ -1,8 +1,8 @@
 package main
 
 import (
-	"cnb.cool/knoup.cn/dockyard/pkg/plugin"
 	"encoding/binary"
+	"github.com/knoup-cn/dockyard/pkg/plugin"
 	"os"
 	"os/exec"
 	"path/filepath"

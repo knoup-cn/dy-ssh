@@ -196,10 +196,20 @@
     if (!initData) {
       return Promise.reject(makeError("Dockyard bridge is not initialized", -32099));
     }
+    var id;
+    if (options.id !== undefined) {
+      id = String(options.id);
+      if (pending.has(id)) {
+        return Promise.reject(makeError("duplicate call id: " + id, -32602));
+      }
+    } else {
+      do {
+        id = "rpc-" + (++seq);
+      } while (pending.has(id));
+    }
     if (pending.size >= MAX_PENDING) {
       return Promise.reject(makeError("too many pending calls", -32002));
     }
-    var id = options.id !== undefined ? String(options.id) : "rpc-" + (++seq);
     var onEvent = null;
     if (typeof options.onEvent === "function") {
       onEvent = options.onEvent;

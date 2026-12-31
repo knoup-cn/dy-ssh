@@ -199,13 +199,10 @@ func StartProcessWithOptions(m *Manifest, pluginDir string, opts ProcessOptions)
 		p.waitCh <- cmd.Wait()
 		close(p.exited)
 	}()
-	p.client = NewClient(stdout, stdin)
-	if opts.MaxMessageBytes > 0 {
-		p.client.SetMaxMessageBytes(opts.MaxMessageBytes)
-	}
-	if opts.MaxPending > 0 {
-		p.client.SetMaxPending(opts.MaxPending)
-	}
+	p.client = NewClientWithOptions(stdout, stdin, ClientOptions{
+		MaxMessageBytes: opts.MaxMessageBytes,
+		MaxPending:      opts.MaxPending,
+	})
 	return p, nil
 }
 
