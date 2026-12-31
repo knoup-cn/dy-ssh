@@ -19,7 +19,16 @@ func main() {
 	log.SetOutput(os.Stderr)
 	s := plugin.NewServer(os.Stdin, os.Stdout)
 	store := newConnectionStore(os.Getenv("DOCKYARD_PLUGIN_DATA_DIR"))
-	s.Handle("ssh.list", func(ctx context.Context, p json.RawMessage) (any, error) { return store.List() })
+	sessions := newSessionManager()
+	defer sessions.closeAll()
+	sessions.attach(s, store)
+	synchronizeWSL := newWSLSynchronizer(store, detectEnvironment)
+	s.Handle("ssh.list", func(ctx context.Context, p json.RawMessage) (any, error) {
+		if err := synchronizeWSL(ctx); err != nil {
+			return nil, err
+		}
+		return store.List()
+	})
 	s.Handle("ssh.save", func(ctx context.Context, p json.RawMessage) (any, error) {
 		var c Connection
 		if err := plugin.DecodeParams(p, &c); err != nil {
@@ -52,13 +61,19 @@ func main() {
 			if err != nil {
 				return nil, err
 			}
-			args := sshArgs(c)
-			if m == "ssh.open" {
-				if err := openTerminal("ssh", args); err != nil {
+			program, args := "ssh", sshArgs(c)
+			if c.Kind == "wsl" {
+				program, args, err = wslCommand(detectEnvironment(ctx), c.Distribution)
+				if err != nil {
 					return nil, err
 				}
 			}
-			return map[string]string{"command": shellCommand("ssh", args)}, nil
+			if m == "ssh.open" {
+				if err := openTerminal(program, args); err != nil {
+					return nil, err
+				}
+			}
+			return map[string]string{"command": shellCommand(program, args)}, nil
 		})
 	}
 	s.Handle("ssh.environment", func(ctx context.Context, p json.RawMessage) (any, error) { return detectEnvironment(ctx), nil })
@@ -69,14 +84,12 @@ func main() {
 		if err := plugin.DecodeParams(p, &v); err != nil {
 			return nil, err
 		}
-		env := detectEnvironment(ctx)
-		for _, d := range env.Distributions {
-			if d.Name == v.Name && d.Version == 2 {
-				err := openTerminal("wsl.exe", []string{"--distribution", d.Name})
-				return map[string]bool{"opened": err == nil}, err
-			}
+		program, args, err := wslCommand(detectEnvironment(ctx), v.Name)
+		if err != nil {
+			return nil, err
 		}
-		return nil, plugin.InvalidParamsf("未找到该 WSL2 发行版")
+		err = openTerminal(program, args)
+		return map[string]bool{"opened": err == nil}, err
 	})
 	f, err := fs.Sub(assets, "ui/dist")
 	if err != nil {
@@ -86,6 +99,6 @@ func main() {
 		log.Fatal(err)
 	}
 	if err = s.Serve(context.Background()); err != nil {
-		log.Fatal(err)
+		log.Print(err)
 	}
 }

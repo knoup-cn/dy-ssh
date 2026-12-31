@@ -1,6 +1,6 @@
 # SSH 连接 · Dockyard 插件
 
-最小版独立应用：打开页面直接展示本机保存的 SSH 连接，提供新建、编辑、删除、搜索、分组和收藏。点击连接，在系统终端中运行 OpenSSH；也可通过宿主剪贴板复制命令。密码输入和主机指纹确认由 OpenSSH 在终端中完成，插件仅保存连接参数与私钥路径。
+最小版独立应用：打开页面直接展示本机保存的 SSH 连接，提供新建、编辑、删除、搜索、分组和收藏。点击连接，在内置 xterm.js 终端中运行 OpenSSH，支持多个标签页、输入输出和窗口尺寸同步，并保留系统终端入口；也可通过宿主剪贴板复制命令。密码输入和主机指纹确认由 OpenSSH 在内置或系统终端中完成，插件仅保存连接参数与私钥路径。
 
 遵循 [Dockyard plugin skill](https://github.com/knoup-cn/dockyard/blob/main/skills/dockyard-plugin/SKILL.md)。业务与 UI 资源通过宿主 stdio JSON-RPC 提供，不启动产品 HTTP 服务，不修改宿主。
 
@@ -11,13 +11,14 @@
 - CSS 使用 Dockyard 相同的颜色、字体、间距和圆角。首版直接使用 CSS，减少引入 Tailwind 配置的工作。
 - 当前宿主的 iframe 为不透明 origin，资源代理不设置 CORS 头。Vite 输出单个 IIFE 普通脚本，避免 ES module / crossorigin 资源被阻止。UI 保留官方 bridge 的来源、协议和 token 检查。
 
-首版采用系统终端，支持 OpenSSH 原有 Agent、密码、默认密钥和主机指纹确认。页面内终端、SFTP、隧道及连接配置导入留待后续扩展。
+内置终端通过 xterm.js + Go PTY 运行系统 OpenSSH；Linux、WSL 和 macOS 使用 PTY，原生 Windows 使用 ConPTY（需支持 ConPTY 的 Windows 10/11）。支持 OpenSSH 原有 Agent、密码、默认密钥和主机指纹确认，保留系统终端入口。SFTP、隧道及连接配置导入留待后续扩展。
 
 ## WSL2
 
-- Dockyard 在 Linux / WSL 内运行：根据 `/proc/sys/kernel/osrelease` 区分普通 Linux、WSL1、WSL2，显示 `WSL_DISTRO_NAME`。在本环境实测显示 `WSL2 · Ubuntu`。
+- Dockyard 在 Linux / WSL 内运行：根据 `/proc/sys/kernel/osrelease` 区分普通 Linux、WSL1、WSL2，通过 `WSL_DISTRO_NAME` 获取当前发行版。
 - Dockyard 在 Windows 运行：调用 `wsl.exe --list --verbose`，兼容 UTF-16 LE、默认发行版标记、中文状态和带空格的发行版名称；只为版本 2 展示“打开终端”。查询超时为 5 秒。
-- Windows 优先用 Windows Terminal，缺失时用 PowerShell；macOS 使用 Terminal；Linux 使用 x-terminal-emulator、GNOME Terminal、Konsole、XFCE Terminal 或 xterm。WSL 内需可用的 Linux 图形终端（例如 WSLg）；缺失时页面提示复制命令。
+- 首次打开自动将检测到的 WSL2 发行版加入“全部连接”的 `WSL` 分组，双击条目或按回车打开终端。每次打开或刷新同步系统发行版；条目不能手动编辑或删除，仅在系统移除发行版后消失。检测失败时保留已有条目。宿主在 WSL2 内运行时添加当前发行版，并打开该发行版的新终端。
+- Windows 优先用 Windows Terminal，缺失时用 PowerShell；macOS 使用 Terminal；Linux 使用 x-terminal-emulator、GNOME Terminal、Konsole、XFCE Terminal 或 xterm。WSL2 宿主优先调用 Windows Terminal，通过 `wsl.exe --distribution <当前发行版> --exec ...` 打开终端或执行 SSH，保留 Linux 用户、密钥路径和 SSH 配置。缺少 Windows Terminal 时通过 PowerShell 新窗口启动；Windows PATH 未导入 WSL 时也会查找标准挂载路径。Windows 互操作不可用时再尝试 Linux 图形终端。
 
 ## 开发和打包
 
@@ -87,14 +88,25 @@ git push origin v0.1.0
 | `ssh.delete` | `{id}`，删除指定连接 |
 | `ssh.command` | `{id}`，返回 `{command}`；Windows 命令适用于 PowerShell，其余平台为 POSIX shell |
 | `ssh.open` | `{id}`，请求启动系统终端；返回不代表 SSH 已认证连接成功 |
+| `ssh.session.start` | `{id, cols, rows}`，启动内置终端，返回会话 ID |
+| `ssh.session.read` | `{session}`，最长等待 200ms，返回最多 64KiB 的 Base64 输出及退出状态 |
+| `ssh.session.write` | `{session, data}`，Base64 输入，单次最多 8KiB |
+| `ssh.session.resize` | `{session, cols, rows}`，同步终端尺寸 |
+| `ssh.session.close` | `{session}`，关闭会话并清理进程；重复关闭有效 |
 | `ssh.environment` | 无参数，返回系统、WSL 版本和发行版列表 |
 | `ssh.openWSL` | `{name}`，重新核对本机 WSL2 列表并请求打开发行版 |
 | `ui.info` / `ui.read` | 官方 SDK 提供的静态资源协议 |
 
-连接字段：`id, name, host, port, user, identity, group, favorite`。端口默认 22；用户名留空时使用 SSH 配置。主机支持 IP、IPv6、域名及 SSH Host 别名；输入通过参数校验，终端使用独立 argv，复制命令使用 shell 引用。不会存储密码或私钥内容。
+连接字段：`id, name, host, port, user, identity, group, favorite`，WSL 条目额外包含 `kind: "wsl"` 和 `distribution`。端口默认 22；用户名留空时使用 SSH 配置。主机支持 IP、IPv6、域名及 SSH Host 别名；输入通过参数校验，终端使用独立 argv，复制命令使用 shell 引用。不会存储密码或私钥内容。
 
 ## 验证状态
 
 已通过 Go 并发测试和 vet、TypeScript / Vite 构建、真实 stdio 进程测试（参数错误、并发 ID、资源路径、重启保存和 EOF）、Dockyard 安装器临时目录 Prepare / Commit。浏览器在与宿主一致的 sandbox iframe、无 CORS 资源代理中验证了新增、编辑、收藏、搜索、删除确认、重载保存、拒绝启动错误以及 390px 窄屏布局。
 
 Linux / WSL2 环境已实际识别。终端 argv 通过受控替代终端验证；本开发环境没有图形终端或指定的 SSH 服务器，因此尚未实测远程认证连接。Windows 和 macOS 包是交叉编译产物，Windows WSL 枚举和终端打开仍需实机验证。
+
+## 内置终端
+
+双击连接或点击“连接”打开应用内终端，最多同时保留 8 个连接标签页。返回连接列表会保留会话；关闭标签页终止对应会话。终端输入不经过 shell 拼接，输出按字节编码，前端等待 xterm.js 渲染后读取下一批数据。后端输出队列最多 16 个 8KiB 数据块，通过背压限制内存；前端回滚最多 5000 行。页面离开后无请求的会话会在 90–105 秒内清理，插件正常退出时立即清理全部会话。
+
+目前不包含 Agent 面板或命令生成。内置会话的输入接口可供后续命令回填复用。

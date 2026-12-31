@@ -9,14 +9,16 @@ import (
 )
 
 type Connection struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	Identity string `json:"identity"`
-	Group    string `json:"group"`
-	Favorite bool   `json:"favorite"`
+	Kind         string `json:"kind,omitempty"`
+	Distribution string `json:"distribution,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	User         string `json:"user"`
+	Identity     string `json:"identity"`
+	Group        string `json:"group"`
+	Favorite     bool   `json:"favorite"`
 }
 
 func validate(c *Connection) error {
@@ -24,6 +26,16 @@ func validate(c *Connection) error {
 	c.Host = strings.TrimSpace(c.Host)
 	c.User = strings.TrimSpace(c.User)
 	c.Group = strings.TrimSpace(c.Group)
+	if c.Kind == "wsl" {
+		if c.Name == "" || len(c.Name) > 128 || c.Distribution == "" || len(c.Distribution) > 253 || strings.HasPrefix(c.Distribution, "-") || strings.ContainsAny(c.Distribution, "\x00\r\n") {
+			return plugin.InvalidParamsf("WSL 连接需要有效名称和发行版")
+		}
+		c.Host, c.User, c.Identity, c.Port = "", "", "", 0
+		return nil
+	}
+	if c.Kind != "" && c.Kind != "ssh" {
+		return plugin.InvalidParamsf("未知连接类型")
+	}
 	if c.Port == 0 {
 		c.Port = 22
 	}
@@ -63,6 +75,19 @@ func mapStoreError(err error) error {
 }
 
 func saveConnection(store *pluginstore.Store[Connection], c Connection) (Connection, error) {
+	if c.ID != "" {
+		existing, err := findConnection(store, c.ID)
+		if err != nil {
+			return c, err
+		}
+		if existing.Kind == "wsl" {
+			existing.Favorite = c.Favorite
+			return store.Save(existing)
+		}
+	}
+	if c.Kind == "wsl" {
+		return c, plugin.InvalidParamsf("WSL 连接由系统自动管理")
+	}
 	if err := validate(&c); err != nil {
 		return c, err
 	}
@@ -71,6 +96,13 @@ func saveConnection(store *pluginstore.Store[Connection], c Connection) (Connect
 }
 
 func removeConnection(store *pluginstore.Store[Connection], id string) error {
+	c, err := findConnection(store, id)
+	if err != nil {
+		return err
+	}
+	if c.Kind == "wsl" {
+		return plugin.InvalidParamsf("WSL 连接不能手动删除，请在系统中移除发行版后刷新")
+	}
 	return mapStoreError(store.Remove(id))
 }
 

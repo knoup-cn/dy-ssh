@@ -15,7 +15,10 @@ import {
 } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import './style.css'
+import { TerminalPane } from './TerminalPane'
 type Connection = {
+  kind?: 'ssh' | 'wsl'
+  distribution?: string
   id: string
   name: string
   host: string
@@ -24,13 +27,6 @@ type Connection = {
   identity: string
   group: string
   favorite: boolean
-}
-type Environment = {
-  os: string
-  wslVersion: number
-  distribution: string
-  distributions: { name: string; state: string; version: number; default: boolean }[]
-  warning: string
 }
 declare global {
   interface Window {
@@ -58,7 +54,6 @@ async function call<T>(method: string, params?: unknown) {
 }
 function App() {
   const [connections, setConnections] = useState<Connection[]>([]),
-    [env, setEnv] = useState<Environment>(),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState('全部连接'),
     [editing, setEditing] = useState<Connection | null>(null),
@@ -66,7 +61,9 @@ function App() {
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [notice, setNotice] = useState('')
+    [notice, setNotice] = useState(''),
+    [tabs, setTabs] = useState<Connection[]>([]),
+    [activeTab, setActiveTab] = useState('')
   async function action(fn: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -81,7 +78,6 @@ function App() {
   async function refresh() {
     await action(async () => {
       setConnections(await call<Connection[]>('ssh.list'))
-      setEnv(await call<Environment>('ssh.environment'))
     })
     setLoading(false)
   }
@@ -94,12 +90,25 @@ function App() {
       return () => clearTimeout(t)
     }
   }, [notice])
+  function connect(c: Connection) {
+    if (busy || loading) return
+    if (!tabs.some((tab) => tab.id === c.id)) {
+      if (tabs.length >= 8) { setError('最多打开 8 个终端'); return }
+      setTabs((current) => [...current, c])
+    }
+    setActiveTab(c.id)
+  }
+  function closeTab(id: string) {
+    const remaining = tabs.filter((tab) => tab.id !== id)
+    setTabs(remaining)
+    if (activeTab === id) setActiveTab(remaining.at(-1)?.id || '')
+  }
   const groups = [...new Set(connections.map((c) => c.group).filter(Boolean))]
   const visible = connections
     .filter(
       (c) =>
         (filter === '全部连接' || (filter === '收藏' && c.favorite) || c.group === filter) &&
-        `${c.name} ${c.host} ${c.user} ${c.group}`.toLowerCase().includes(query.toLowerCase()),
+        `${c.name} ${c.host} ${c.user} ${c.group} ${c.distribution || ''}`.toLowerCase().includes(query.toLowerCase()),
     )
     .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name))
   return (
@@ -114,7 +123,7 @@ function App() {
           <button
             className={'nav ' + (filter === g ? 'selected' : '')}
             key={g}
-            onClick={() => setFilter(g)}
+            onClick={() => { setFilter(g); setActiveTab('') }}
           >
             {g === '收藏' ? <Star size={16} /> : <Server size={16} />}
             <span>{g}</span>
@@ -127,18 +136,11 @@ function App() {
             </small>
           </button>
         ))}
-        <div className="environment">
-          <span className="dot" />
-          {env?.wslVersion
-            ? `WSL${env.wslVersion} · ${env.distribution || 'Linux'}`
-            : env?.os || '检测环境中'}
-          <p>系统 OpenSSH · 本地保存</p>
-        </div>
       </aside>
       <main>
         <header>
           <div>
-            <h1>{filter}</h1>
+            <h1>{tabs.find((tab) => tab.id === activeTab)?.name || filter}</h1>
             <p>保存常用服务器，随时从终端连接。</p>
           </div>
           <button
@@ -160,6 +162,7 @@ function App() {
             {notice}
           </div>
         )}
+        <div hidden={!!activeTab}>
         <div className="toolbar">
           <label className="search">
             <Search size={17} />
@@ -170,40 +173,10 @@ function App() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
-          <button aria-label="刷新连接和环境" disabled={busy} onClick={() => void refresh()}>
+          <button aria-label="刷新连接" disabled={busy} onClick={() => void refresh()}>
             <RefreshCw size={16} />
           </button>
         </div>
-        {env?.warning && <p className="muted">{env.warning}</p>}
-        {!!env?.distributions.some((d) => d.version === 2) && (
-          <section className="wsl">
-            <h2>本机 WSL2</h2>
-            {env.distributions
-              .filter((d) => d.version === 2)
-              .map((d) => (
-                <div key={d.name}>
-                  <Terminal size={18} />
-                  <strong>{d.name}</strong>
-                  <span className="muted">
-                    {d.default ? '默认 · ' : ''}
-                    {d.state}
-                  </span>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void action(async () => {
-                        await call('ssh.openWSL', { name: d.name })
-                        setNotice('已请求打开 WSL2 终端')
-                      })
-                    }
-                  >
-                    打开终端
-                    <ArrowUpRight size={14} />
-                  </button>
-                </div>
-              ))}
-          </section>
-        )}
         <section className="list" aria-label="保存的 SSH 连接">
           {loading ? (
             <div className="empty">正在读取已保存的连接…</div>
@@ -231,21 +204,32 @@ function App() {
                 <span>操作</span>
               </div>
               {visible.map((c) => (
-                <article key={c.id}>
+                <article
+                  key={c.id}
+                  tabIndex={0}
+                  aria-label={`${c.name}，双击或按回车连接`}
+                  onDoubleClick={(e) => {
+                    if (!(e.target as HTMLElement).closest('button')) connect(c)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && e.target === e.currentTarget) connect(c)
+                  }}
+                >
                   <div className="connection">
                     <div className="server-icon">
-                      <Server size={20} />
+                      {c.kind === 'wsl' ? <Terminal size={20} /> : <Server size={20} />}
                     </div>
                     <div>
                       <strong>{c.name}</strong>
-                      <p>
-                        {c.user ? `${c.user}@` : ''}
-                        {c.host}:{c.port}
-                      </p>
+                      {c.kind !== 'wsl' && (
+                        <p>{`${c.user ? `${c.user}@` : ''}${c.host}:${c.port}`}</p>
+                      )}
                     </div>
                   </div>
                   <div className="metadata">
-                    <span>{c.identity ? 'SSH 密钥' : 'OpenSSH / Agent'}</span>
+                    {c.kind !== 'wsl' && (
+                      <span>{c.identity ? 'SSH 密钥' : 'OpenSSH / Agent'}</span>
+                    )}
                     {c.group && <small>{c.group}</small>}
                   </div>
                   <div className="actions">
@@ -275,29 +259,28 @@ function App() {
                     >
                       <Copy size={16} />
                     </button>
-                    <button
-                      aria-label={`编辑 ${c.name}`}
-                      disabled={busy}
-                      onClick={() => setEditing({ ...c })}
-                    >
-                      <Pencil size={16} />
-                    </button>
-                    <button
-                      aria-label={`删除 ${c.name}`}
-                      disabled={busy}
-                      onClick={() => setDeleting(c)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    {c.kind !== 'wsl' && (
+                      <>
+                        <button
+                          aria-label={`编辑 ${c.name}`}
+                          disabled={busy}
+                          onClick={() => setEditing({ ...c })}
+                        >
+                          <Pencil size={16} />
+                        </button>
+                        <button
+                          aria-label={`删除 ${c.name}`}
+                          disabled={busy}
+                          onClick={() => setDeleting(c)}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </>
+                    )}
                     <button
                       className="connect"
                       disabled={busy}
-                      onClick={() =>
-                        void action(async () => {
-                          await call('ssh.open', { id: c.id })
-                          setNotice('已请求打开系统终端，请在终端中完成认证')
-                        })
-                      }
+                      onClick={() => connect(c)}
                     >
                       连接
                       <ArrowUpRight size={14} />
@@ -309,8 +292,31 @@ function App() {
           )}
         </section>
         <footer>
-          {connections.length} 个已保存的连接<span>密码和主机指纹确认在系统终端中完成</span>
+          {connections.length} 个已保存的连接
         </footer>
+        </div>
+        {tabs.length > 0 && (
+          <section className="terminal-workspace" hidden={!activeTab} aria-label="终端">
+            <div className="terminal-tabs">
+              <button onClick={() => setActiveTab('')}>连接列表</button>
+              {tabs.map((tab) => (
+                <div className={'terminal-tab ' + (activeTab === tab.id ? 'selected' : '')} key={tab.id}>
+                  <button onClick={() => setActiveTab(tab.id)}>{tab.name}</button>
+                  <button aria-label={`关闭 ${tab.name} 的终端`} onClick={() => closeTab(tab.id)}><X size={14} /></button>
+                </div>
+              ))}
+              <button className="external-terminal" onClick={() => void action(async () => {
+                await call('ssh.open', { id: activeTab })
+              })} disabled={busy || !activeTab}>系统终端<ArrowUpRight size={14} /></button>
+            </div>
+            {tabs.map((tab) => <TerminalPane key={tab.id} connectionId={tab.id} active={activeTab === tab.id} />)}
+          </section>
+        )}
+        {!activeTab && tabs.length > 0 && (
+          <div className="open-terminals">
+            {tabs.map((tab) => <button key={tab.id} onClick={() => setActiveTab(tab.id)}><Terminal size={14} />{tab.name}</button>)}
+          </div>
+        )}
         <Dialog.Root
           open={!!editing}
           onOpenChange={(open) => {

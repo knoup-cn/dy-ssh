@@ -70,7 +70,11 @@ func parseWSL(s string) []Distribution {
 func detectEnvironment(ctx context.Context) Environment {
 	env := Environment{OS: runtime.GOOS, Distributions: []Distribution{}}
 	if runtime.GOOS == "linux" {
-		b, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+		b, err := os.ReadFile("/proc/sys/kernel/osrelease")
+		if err != nil {
+			env.Warning = "无法读取本机 WSL 环境"
+			return env
+		}
 		env.WSLVersion = wslVersion(string(b))
 		env.Distribution = os.Getenv("WSL_DISTRO_NAME")
 	}

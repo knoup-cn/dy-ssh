@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"github.com/knoup-cn/dockyard/pkg/plugin"
 	"os"
@@ -119,7 +120,7 @@ func TestTerminalReceivesArguments(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	t.Setenv("SSH_TEST_RECORD", record)
-	if err := openTerminal("ssh", []string{"-p", "22", "--", "localhost"}); err != nil {
+	if err := openLinuxTerminal("ssh", []string{"-p", "22", "--", "localhost"}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 100; i++ {
@@ -133,4 +134,88 @@ func TestTerminalReceivesArguments(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("terminal did not receive command")
+}
+
+func TestWSLSystemOwnedLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	store := newConnectionStore(dir)
+	env := Environment{OS: "windows", Distributions: []Distribution{{Name: "Ubuntu", Version: 2}, {Name: "Old", Version: 1}}}
+	syncWSL := newWSLSynchronizer(store, func(context.Context) Environment { return env })
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if err := syncWSL(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := store.List()
+	if err != nil || len(items) != 1 || items[0].Group != "WSL" {
+		t.Fatalf("%+v %v", items, err)
+	}
+	c := items[0]
+	if err := removeConnection(store, c.ID); err == nil {
+		t.Fatal("manual WSL deletion accepted")
+	}
+	c.Favorite, c.Kind, c.Distribution, c.Group = true, "ssh", "changed", "changed"
+	if _, err := saveConnection(store, c); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := store.Find(c.ID)
+	if !saved.Favorite || saved.Kind != "wsl" || saved.Distribution != "Ubuntu" || saved.Group != "WSL" {
+		t.Fatalf("%+v", saved)
+	}
+	if _, err := saveConnection(store, Connection{Kind: "wsl", Name: "fake", Distribution: "fake"}); err == nil {
+		t.Fatal("manual WSL creation accepted")
+	}
+	// A restart preserves IDs and favorites.
+	syncWSL = newWSLSynchronizer(newConnectionStore(dir), func(context.Context) Environment { return env })
+	if err := syncWSL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ = store.Find(c.ID)
+	if !saved.Favorite {
+		t.Fatal("favorite lost")
+	}
+	if _, err := saveConnection(store, Connection{Name: "server", Host: "localhost"}); err != nil {
+		t.Fatal(err)
+	}
+	env = Environment{OS: "windows", Warning: "enumeration failed"}
+	if err := syncWSL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Find(c.ID); err != nil {
+		t.Fatal("failed detection removed WSL entry")
+	}
+	env = Environment{OS: "windows", Distributions: []Distribution{{Name: "Debian", Version: 2}}}
+	if err := syncWSL(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Find(c.ID); err == nil {
+		t.Fatal("uninstalled WSL entry retained")
+	}
+	items, _ = store.List()
+	if len(items) != 2 {
+		t.Fatalf("%+v", items)
+	}
+}
+
+func TestWSLCommands(t *testing.T) {
+	for _, tc := range []struct {
+		env           Environment
+		name, program string
+		args          []string
+	}{
+		{Environment{OS: "windows", Distributions: []Distribution{{Name: "My Distro", Version: 2}}}, "My Distro", "wsl.exe", []string{"--distribution", "My Distro"}},
+		{Environment{OS: "linux", WSLVersion: 2, Distribution: "Ubuntu"}, "Ubuntu", "/bin/bash", []string{"-l"}},
+	} {
+		program, args, err := wslCommand(tc.env, tc.name)
+		if err != nil || program != tc.program || strings.Join(args, "|") != strings.Join(tc.args, "|") {
+			t.Fatalf("%s %v %v", program, args, err)
+		}
+		if _, _, err := wslCommand(tc.env, "missing"); err == nil {
+			t.Fatal("unknown distro accepted")
+		}
+	}
+	if _, _, err := wslCommand(Environment{OS: "windows", Distributions: []Distribution{{Name: "Old", Version: 1}}}, "Old"); err == nil {
+		t.Fatal("WSL1 accepted")
+	}
 }

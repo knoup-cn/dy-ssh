@@ -2,7 +2,7 @@
   "id": "ssh",
   "name": "SSH 连接",
   "version": "0.1.0",
-  "description": "管理保存的 SSH 连接，识别 WSL2，并在系统终端中连接。",
+  "description": "管理 SSH 和 WSL2 连接，在应用内或系统终端中操作。",
   "runtime": {
     "type": "process",
     "command": "dockyard-ssh"
@@ -10,7 +10,7 @@
   "capabilities": [
     {
       "name": "ssh",
-      "description": "管理 SSH 连接、识别 WSL2 并在系统终端中启动 OpenSSH",
+      "description": "管理 SSH、WSL2 连接和内置终端会话",
       "methods": [
         "ssh.list",
         "ssh.save",
@@ -18,7 +18,12 @@
         "ssh.command",
         "ssh.open",
         "ssh.environment",
-        "ssh.openWSL"
+        "ssh.openWSL",
+        "ssh.session.start",
+        "ssh.session.read",
+        "ssh.session.write",
+        "ssh.session.resize",
+        "ssh.session.close"
       ]
     }
   ],
@@ -33,7 +38,7 @@
     },
     {
       "name": "process.exec",
-      "description": "识别 WSL 发行版并启动系统终端和 OpenSSH"
+      "description": "识别 WSL 发行版，启动 OpenSSH 和终端会话"
     },
     {
       "name": "network.connect",
