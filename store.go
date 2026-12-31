@@ -1,15 +1,11 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"github.com/knoup-cn/dockyard/pkg/plugin"
-	"os"
-	"path/filepath"
+	"errors"
 	"strings"
-	"sync"
+
+	"github.com/knoup-cn/dockyard/pkg/plugin"
+	"github.com/knoup-cn/dockyard/pkg/pluginstore"
 )
 
 type Connection struct {
@@ -22,56 +18,7 @@ type Connection struct {
 	Group    string `json:"group"`
 	Favorite bool   `json:"favorite"`
 }
-type Store struct {
-	dir string
-	mu  sync.Mutex
-}
 
-func (s *Store) read() ([]Connection, error) {
-	if s.dir == "" {
-		return nil, fmt.Errorf("宿主未设置 DOCKYARD_PLUGIN_DATA_DIR")
-	}
-	b, err := os.ReadFile(filepath.Join(s.dir, "connections.json"))
-	if os.IsNotExist(err) {
-		return []Connection{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var cs []Connection
-	err = json.Unmarshal(b, &cs)
-	if cs == nil {
-		cs = []Connection{}
-	}
-	return cs, err
-}
-func (s *Store) list() ([]Connection, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.read() }
-func (s *Store) write(cs []Connection) error {
-	if err := os.MkdirAll(s.dir, 0700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(cs, "", "  ")
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(s.dir, ".connections-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(s.dir, "connections.json"))
-}
 func validate(c *Connection) error {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Host = strings.TrimSpace(c.Host)
@@ -101,60 +48,33 @@ func validate(c *Connection) error {
 	}
 	return nil
 }
-func (s *Store) save(c Connection) (Connection, error) {
+
+func newConnectionStore(dir string) *pluginstore.Store[Connection] {
+	return pluginstore.New(dir, "connections.json",
+		func(c *Connection) string { return c.ID },
+		func(c *Connection, id string) { c.ID = id })
+}
+
+func mapStoreError(err error) error {
+	if errors.Is(err, pluginstore.ErrNotFound) {
+		return plugin.InvalidParamsf("连接不存在")
+	}
+	return err
+}
+
+func saveConnection(store *pluginstore.Store[Connection], c Connection) (Connection, error) {
 	if err := validate(&c); err != nil {
 		return c, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cs, err := s.read()
-	if err != nil {
-		return c, err
-	}
-	found := false
-	for i := range cs {
-		if c.ID != "" && cs[i].ID == c.ID {
-			cs[i] = c
-			found = true
-			break
-		}
-	}
-	if !found {
-		if c.ID != "" {
-			return c, plugin.InvalidParamsf("连接不存在")
-		}
-		b := make([]byte, 16)
-		if _, err = rand.Read(b); err != nil {
-			return c, err
-		}
-		c.ID = hex.EncodeToString(b)
-		cs = append(cs, c)
-	}
-	return c, s.write(cs)
+	saved, err := store.Save(c)
+	return saved, mapStoreError(err)
 }
-func (s *Store) remove(id string) (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cs, err := s.read()
-	if err != nil {
-		return nil, err
-	}
-	for i, c := range cs {
-		if c.ID == id {
-			return map[string]bool{"deleted": true}, s.write(append(cs[:i], cs[i+1:]...))
-		}
-	}
-	return nil, plugin.InvalidParamsf("连接不存在")
+
+func removeConnection(store *pluginstore.Store[Connection], id string) error {
+	return mapStoreError(store.Remove(id))
 }
-func (s *Store) find(id string) (Connection, error) {
-	cs, err := s.list()
-	if err != nil {
-		return Connection{}, err
-	}
-	for _, c := range cs {
-		if c.ID == id {
-			return c, nil
-		}
-	}
-	return Connection{}, plugin.InvalidParamsf("连接不存在")
+
+func findConnection(store *pluginstore.Store[Connection], id string) (Connection, error) {
+	c, err := store.Find(id)
+	return c, mapStoreError(err)
 }

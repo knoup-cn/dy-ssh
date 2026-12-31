@@ -2,7 +2,6 @@
 package uibridge
 
 import (
-	"bytes"
 	"embed"
 	"io"
 	"io/fs"
@@ -74,5 +73,4 @@ func (fi memFileInfo) Sys() any           { return nil }
 var (
 	_ fs.FS     = (*overlayFS)(nil)
 	_ io.Reader = (*memFile)(nil)
-	_           = bytes.MinRead
 )

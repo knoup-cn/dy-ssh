@@ -29,6 +29,7 @@ const (
 )
 
 // UI 贡献类型（插件向宿主 UI 插槽提交的扩展点）。
+// 当前宿主仅渲染 sidebar 与 command-palette；settings、status-bar、tab 为预留类型，暂不呈现。
 const (
 	UIContributionSidebar        = "sidebar"
 	UIContributionCommandPalette = "command-palette"
@@ -95,6 +96,7 @@ type UIView struct {
 }
 
 // UIContribution 表示插件向宿主插槽提交的一项 UI 扩展。
+// settings、status-bar 与 tab 为预留类型，当前宿主只校验清单，不会渲染。
 //
 // 字段按 type 校验：
 //   - sidebar / settings / tab：必须提供 view；

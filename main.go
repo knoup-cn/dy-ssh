@@ -4,11 +4,12 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"github.com/knoup-cn/dockyard/pkg/plugin"
-	"github.com/knoup-cn/dockyard/pkg/uibridge"
 	"io/fs"
 	"log"
 	"os"
+
+	"github.com/knoup-cn/dockyard/pkg/plugin"
+	"github.com/knoup-cn/dockyard/pkg/uibridge"
 )
 
 //go:embed ui/dist
@@ -17,23 +18,26 @@ var assets embed.FS
 func main() {
 	log.SetOutput(os.Stderr)
 	s := plugin.NewServer(os.Stdin, os.Stdout)
-	store := &Store{dir: os.Getenv("DOCKYARD_PLUGIN_DATA_DIR")}
-	s.Handle("ssh.list", func(ctx context.Context, p json.RawMessage) (any, error) { return store.list() })
+	store := newConnectionStore(os.Getenv("DOCKYARD_PLUGIN_DATA_DIR"))
+	s.Handle("ssh.list", func(ctx context.Context, p json.RawMessage) (any, error) { return store.List() })
 	s.Handle("ssh.save", func(ctx context.Context, p json.RawMessage) (any, error) {
 		var c Connection
-		if err := decode(p, &c); err != nil {
+		if err := plugin.DecodeParams(p, &c); err != nil {
 			return nil, err
 		}
-		return store.save(c)
+		return saveConnection(store, c)
 	})
 	s.Handle("ssh.delete", func(ctx context.Context, p json.RawMessage) (any, error) {
 		var v struct {
 			ID string `json:"id"`
 		}
-		if err := decode(p, &v); err != nil {
+		if err := plugin.DecodeParams(p, &v); err != nil {
 			return nil, err
 		}
-		return store.remove(v.ID)
+		if err := removeConnection(store, v.ID); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"deleted": true}, nil
 	})
 	for _, method := range []string{"ssh.command", "ssh.open"} {
 		m := method
@@ -41,10 +45,10 @@ func main() {
 			var v struct {
 				ID string `json:"id"`
 			}
-			if err := decode(p, &v); err != nil {
+			if err := plugin.DecodeParams(p, &v); err != nil {
 				return nil, err
 			}
-			c, err := store.find(v.ID)
+			c, err := findConnection(store, v.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -62,7 +66,7 @@ func main() {
 		var v struct {
 			Name string `json:"name"`
 		}
-		if err := decode(p, &v); err != nil {
+		if err := plugin.DecodeParams(p, &v); err != nil {
 			return nil, err
 		}
 		env := detectEnvironment(ctx)
@@ -84,13 +88,4 @@ func main() {
 	if err = s.Serve(context.Background()); err != nil {
 		log.Fatal(err)
 	}
-}
-func decode(p json.RawMessage, v any) error {
-	if len(p) == 0 || string(p) == "null" {
-		return plugin.InvalidParamsf("参数必须为对象")
-	}
-	if err := json.Unmarshal(p, v); err != nil {
-		return plugin.InvalidParamsf("参数格式错误: %v", err)
-	}
-	return nil
 }

@@ -15,36 +15,36 @@ import (
 )
 
 func TestPersistenceAndConcurrentUpdates(t *testing.T) {
-	s := &Store{dir: t.TempDir()}
+	dir := t.TempDir()
+	s := newConnectionStore(dir)
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.save(Connection{Name: "server", Host: "::1", User: "root"})
-			if err != nil {
+			if _, err := saveConnection(s, Connection{Name: "server", Host: "::1", User: "root"}); err != nil {
 				t.Error(err)
 			}
 		}()
 	}
 	wg.Wait()
-	cs, err := (&Store{dir: s.dir}).list()
+	cs, err := newConnectionStore(dir).List()
 	if err != nil || len(cs) != 16 {
 		t.Fatalf("%v %d", err, len(cs))
 	}
 	c := cs[0]
 	c.Favorite = true
-	if _, err = s.save(c); err != nil {
+	if _, err = saveConnection(s, c); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.remove(c.ID); err != nil {
+	if err = removeConnection(s, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	cs, _ = s.list()
+	cs, _ = s.List()
 	if len(cs) != 15 {
 		t.Fatal(len(cs))
 	}
-	stat, err := os.Stat(filepath.Join(s.dir, "connections.json"))
+	stat, err := os.Stat(filepath.Join(dir, "connections.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

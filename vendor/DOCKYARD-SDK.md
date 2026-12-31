@@ -1,1 +1,1 @@
-Vendored from https://github.com/knoup-cn/dockyard at v0.2.0 (commit f463ae81c6260583660ecb0c0500715a41be0914, 2026-12-31). Includes the official plugin protocol, UI bridge and package installer. Source files are retained unchanged.
+Vendored from https://github.com/knoup-cn/dockyard at v0.3.0 (commit 40faaff0a5365f82a02a4d79cce131c350e5b8e6, 2026-12-31). Includes the official plugin protocol, UI bridge, JSON store and package installer. Source files are retained unchanged.

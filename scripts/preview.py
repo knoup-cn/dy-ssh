@@ -2,7 +2,6 @@
 """Local development host for the real plugin UI/RPC (not a production server)."""
 import argparse, base64, http.server, json, os, pathlib, secrets, subprocess, tempfile, threading
 root=pathlib.Path(__file__).resolve().parents[1]
-os.environ.setdefault("GOCACHE", "/tmp/dockyard-ssh-go-cache")
 p=argparse.ArgumentParser();p.add_argument('--port',type=int,default=4173);a=p.parse_args()
 with tempfile.TemporaryDirectory() as tmp:
     binary=pathlib.Path(tmp)/'dockyard-ssh'

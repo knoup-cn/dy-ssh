@@ -2,7 +2,6 @@
 """Verify the real stdio process, data persistence and UI assets without a desktop."""
 import base64, json, os, pathlib, subprocess, tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
-os.environ.setdefault("GOCACHE", "/tmp/dockyard-ssh-go-cache")
 with tempfile.TemporaryDirectory() as tmp:
     binary = pathlib.Path(tmp) / 'dockyard-ssh'
     subprocess.run(['go','build','-buildvcs=false','-o',str(binary),'.'], cwd=root, check=True)

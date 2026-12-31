@@ -6,7 +6,7 @@
 
 ## 技术选择
 
-- Go 后端：使用 Dockyard 的 `pkg/plugin` 和 `pkg/uibridge`，复用并发、取消、资源路径校验和原版桥接。编译后是一个包含 UI 的可执行文件，运行插件无需 Go 或 Node。
+- Go 后端：使用 Dockyard 的 `pkg/plugin`、`pkg/pluginstore` 和 `pkg/uibridge`，复用并发、取消、参数解码、持久化、资源路径校验和原版桥接。编译后是一个包含 UI 的可执行文件，运行插件无需 Go 或 Node。
 - React 19 + TypeScript + Vite：与 Dockyard 前端一致；Lucide 图标、Radix Dialog 和宿主相同的浅色设计参数。页面采用紧凑的连接列表、搜索、收藏与分组这些常见 SSH 客户端交互。
 - CSS 使用 Dockyard 相同的颜色、字体、间距和圆角。首版直接使用 CSS，减少引入 Tailwind 配置的工作。
 - 当前宿主的 iframe 为不透明 origin，资源代理不设置 CORS 头。Vite 输出单个 IIFE 普通脚本，避免 ES module / crossorigin 资源被阻止。UI 保留官方 bridge 的来源、协议和 token 检查。
@@ -21,7 +21,7 @@
 
 ## 开发和打包
 
-需要 Go 1.24+、Node 22+、Python 3。Dockyard SDK 固定为 `v0.2.0`，随源码存放在 `vendor/`，默认构建无需相邻 Dockyard 目录。安装 ZIP 不依赖源码或本机 SDK。
+需要 Go 1.24+、Node 22+、Python 3。Dockyard SDK 固定为 `v0.3.0`，随源码存放在 `vendor/`，默认构建无需相邻 Dockyard 目录。安装 ZIP 不依赖源码或本机 SDK。
 
 ```bash
 cd ui
@@ -31,12 +31,10 @@ cd ..
 go test -race ./...
 go vet ./...
 python3 scripts/smoke.py
-python3 scripts/package.py --os linux --arch amd64
-python3 scripts/package.py --os windows --arch amd64
-python3 scripts/package.py --os darwin --arch arm64
+python3 scripts/package.py
 ```
 
-打包脚本支持 Linux、Windows、macOS 的 amd64 / arm64。ZIP 根目录只有清单、平台声明和内嵌 UI 的启动程序；Windows 清单自动改用 `.exe`。每次修改 UI 后须重新构建，再生成 ZIP。
+`scripts/package.py` 默认交叉编译 Linux、Windows、macOS 的 amd64 / arm64 共六个安装包，生成 `dist/SHA256SUMS` 并清理旧 ZIP；只生成单个平台时传 `--os` 和 `--arch`，例如 `python3 scripts/package.py --os linux --arch amd64`。ZIP 根目录只有清单、平台声明和内嵌 UI 的启动程序；Windows 清单自动改用 `.exe`。每次修改 UI 后须重新构建，再生成 ZIP。
 
 在 Dockyard 首页点击“安装应用”，选择 `dist/ssh-0.1.0-<os>-<arch>.zip`。宿主在 WSL 中运行时选择 Linux 包。安装后打开“SSH 连接”，在首次业务调用时按宿主提示授权文件、进程和网络访问。
 
@@ -66,7 +64,7 @@ git push origin v0.1.0
 
 推送标签后，GitHub Actions 先核对标签与 `plugin.json` 的版本一致，再自动构建 UI，并生成 Linux、Windows、macOS 的 amd64 / arm64 共六个安装包；Linux amd64 任务还会执行 Go 测试、静态检查、真实进程协议测试和临时安装验证。
 
-六个平台全部构建成功后，CI 自动创建对应标签的稳定 [GitHub Release](https://github.com/knoup-cn/dy-ssh/releases)，并上传六个安装包，可直接下载对应 ZIP 交给 Dockyard 安装。
+六个平台全部构建成功后，CI 自动创建对应标签的稳定 [GitHub Release](https://github.com/knoup-cn/dy-ssh/releases)，并上传六个安装包和 `SHA256SUMS`，可直接下载对应 ZIP 交给 Dockyard 安装。
 
 构建完成后，进入仓库 **Actions → Build plugin → 对应标签的运行记录 → Artifacts**，下载对应平台的 `ssh-<os>-<arch>` 产物。解压下载的 artifact ZIP 后，得到可交给 Dockyard 安装的 `ssh-0.1.0-<os>-<arch>.zip`。
 
@@ -80,7 +78,7 @@ git push origin v0.1.0
 
 ## 持久化与 RPC
 
-连接存放在 `DOCKYARD_PLUGIN_DATA_DIR/connections.json`，文件权限为 `0600`；更新通过同目录临时文件和 rename 提交，进程内并发更新由互斥锁保护。缺少宿主数据目录会返回明确错误，不写入安装目录。
+连接存放在 `DOCKYARD_PLUGIN_DATA_DIR/connections.json`，由 SDK 的 `pkg/pluginstore` 负责互斥锁、`0600` 权限、同目录临时文件 `Sync` + `Rename` 原子提交和 ID 生成。缺少宿主数据目录会返回明确错误，不写入安装目录。
 
 | 方法 | 参数 / 行为 |
 | --- | --- |
