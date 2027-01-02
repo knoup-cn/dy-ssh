@@ -74,7 +74,7 @@ func wslCommand(env Environment, name string) (string, []string, error) {
 			continue
 		}
 		if env.OS == "windows" {
-			return "wsl.exe", []string{"--distribution", name}, nil
+			return "wsl.exe", []string{"--distribution", name, "--cd", "~"}, nil
 		}
 		if env.OS == "linux" && name == env.Distribution {
 			return "/bin/bash", []string{"-l"}, nil

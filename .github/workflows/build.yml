@@ -35,7 +35,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - run: npm ci && npm run build
+      - run: npm ci && npm test && npm run build
         working-directory: ui
       - if: matrix.os == 'linux' && matrix.arch == 'amd64'
         run: |

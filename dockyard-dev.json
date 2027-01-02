@@ -2,27 +2,34 @@
   "version": 1,
   "build": [
     {
-      "name": "构建界面",
-      "command": "npm",
+      "name": "检查前端类型",
+      "command": "node",
       "args": [
-        "run",
+        "node_modules/typescript/bin/tsc",
+        "--noEmit"
+      ],
+      "cwd": "ui",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "构建界面",
+      "command": "node",
+      "args": [
+        "node_modules/vite/bin/vite.js",
         "build"
       ],
       "cwd": "ui",
       "timeoutSeconds": 300
     },
     {
-      "name": "编译后台",
+      "name": "编译 Linux 和 Windows 后台",
       "command": "go",
       "args": [
-        "build",
-        "-gcflags=all=-N -l",
-        "-o",
-        "dockyard-ssh",
-        "."
+        "run",
+        "./cmd/build-dev"
       ],
       "cwd": ".",
-      "timeoutSeconds": 600
+      "timeoutSeconds": 1200
     }
   ]
 }

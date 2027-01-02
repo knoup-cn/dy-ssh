@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
+import { timing, transport } from './config'
+import { call } from './rpc'
 
 type ReadResult = { data: string; exited: boolean; exitCode: number; error?: string }
 
@@ -11,18 +13,40 @@ function base64(bytes: Uint8Array) {
   return btoa(value)
 }
 
-export function TerminalPane({ connectionId, active }: { connectionId: string; active: boolean }) {
+export function TerminalPane({ connectionId, active, focused = active }: { connectionId: string; active: boolean; focused?: boolean }) {
+  const terminalRef = useRef<Terminal | null>(null)
+  const copySelection = async () => {
+    const text = terminalRef.current?.getSelection()
+    if (!text) return
+    try {
+      await window.dockyard.ready
+      await window.dockyard.clipboard.writeText(text)
+    } catch (error) { setStatus(error instanceof Error ? error.message : String(error)) }
+  }
+  const focusedRef = useRef(focused)
+  focusedRef.current = focused
   const container = useRef<HTMLDivElement>(null)
   const fitRef = useRef<() => void>(() => {})
   const [status, setStatus] = useState('正在连接…')
   useEffect(() => {
+    const theme = getComputedStyle(container.current!)
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
-      fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace',
-      scrollback: 5000,
-      theme: { background: '#171a21', foreground: '#e7eaf0' },
+      fontSize: parseFloat(theme.getPropertyValue('--terminal-font-size')),
+      fontFamily: theme.getPropertyValue('--font-mono').trim(),
+      scrollback: transport.scrollback,
+      theme: { background: theme.getPropertyValue('--terminal-background').trim(), foreground: theme.getPropertyValue('--terminal-foreground').trim() },
       allowProposedApi: false,
+    })
+    terminalRef.current = term
+    term.attachCustomKeyEventHandler((event) => {
+      const copy = event.key.toLowerCase() === 'c' && ((event.ctrlKey && (event.shiftKey || term.hasSelection())) || event.metaKey)
+      if (copy && term.hasSelection()) {
+        if (event.type === 'keydown') void copySelection()
+        event.preventDefault()
+        return false
+      }
+      return true
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
@@ -33,29 +57,25 @@ export function TerminalPane({ connectionId, active }: { connectionId: string; a
     let inputChain = Promise.resolve()
     let pendingInput = 0
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
-    const rpc = async <T,>(method: string, params: unknown) => {
-      await window.dockyard.ready
-      return window.dockyard.call<T>(method, params)
-    }
     const fail = (error: unknown) => {
       if (disposed || failed) return
       failed = true
       setStatus(error instanceof Error ? error.message : String(error))
       term.options.disableStdin = true
-      if (session) void rpc('ssh.session.close', { session }).catch(() => {})
+      if (session) void call('ssh.session.close', { session }).catch(() => {})
     }
     const send = (bytes: Uint8Array) => {
       if (!session || disposed || term.options.disableStdin) return
-      if (pendingInput + bytes.length > 256 * 1024) {
+      if (pendingInput + bytes.length > transport.inputBuffer) {
         fail(new Error('输入过快，会话已关闭'))
         return
       }
       pendingInput += bytes.length
-      for (let offset = 0; offset < bytes.length; offset += 8192) {
-        const chunk = bytes.slice(offset, offset + 8192)
+      for (let offset = 0; offset < bytes.length; offset += transport.chunk) {
+        const chunk = bytes.slice(offset, offset + transport.chunk)
         inputChain = inputChain.then(async () => {
           try {
-            if (!disposed && !failed) await rpc('ssh.session.write', { session, data: base64(chunk) })
+            if (!disposed && !failed) await call('ssh.session.write', { session, data: base64(chunk) })
           } finally { pendingInput -= chunk.length }
         }).catch(fail)
       }
@@ -66,35 +86,35 @@ export function TerminalPane({ connectionId, active }: { connectionId: string; a
       clearTimeout(resizeTimer)
       resizeTimer = setTimeout(() => {
         if (session && !disposed && !term.options.disableStdin) {
-          void rpc('ssh.session.resize', { session, cols, rows }).catch(fail)
+          void call('ssh.session.resize', { session, cols, rows }).catch(fail)
         }
-      }, 80)
+      }, timing.resize)
     })
     const fitTerminal = () => {
       if (disposed || !container.current?.clientWidth || !container.current.clientHeight) return
       fit.fit()
     }
-    fitRef.current = () => { fitTerminal(); term.focus() }
+    fitRef.current = () => { fitTerminal(); if (focusedRef.current) term.focus() }
     const observer = new ResizeObserver(fitTerminal)
     observer.observe(container.current!)
     fitTerminal()
     term.options.disableStdin = true
     void (async () => {
       try {
-        const opened = await rpc<{ session: string }>('ssh.session.start', {
+        const opened = await call<{ session: string }>('ssh.session.start', {
           id: connectionId, cols: term.cols, rows: term.rows,
         })
         session = opened.session
         if (disposed) {
-          await rpc('ssh.session.close', { session })
+          await call('ssh.session.close', { session })
           return
         }
         setStatus('')
         term.options.disableStdin = false
         fitTerminal()
-        term.focus()
+        if (focusedRef.current) term.focus()
         while (!disposed) {
-          const result = await rpc<ReadResult>('ssh.session.read', { session })
+          const result = await call<ReadResult>('ssh.session.read', { session })
           if (disposed) break
           if (result.data) {
             const bytes = Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0))
@@ -104,7 +124,7 @@ export function TerminalPane({ connectionId, active }: { connectionId: string; a
           if (result.exited) {
             term.options.disableStdin = true
             setStatus(result.error || `已结束 · ${result.exitCode}`)
-            await rpc('ssh.session.close', { session })
+            await call('ssh.session.close', { session })
             break
           }
         }
@@ -117,15 +137,20 @@ export function TerminalPane({ connectionId, active }: { connectionId: string; a
       input.dispose()
       binary.dispose()
       resize.dispose()
+      terminalRef.current = null
       term.dispose()
-      if (session) void rpc('ssh.session.close', { session }).catch(() => {})
+      if (session) void call('ssh.session.close', { session }).catch(() => {})
     }
   }, [connectionId])
-  useEffect(() => { if (active) fitRef.current() }, [active])
+  useEffect(() => { if (active) fitRef.current() }, [active, focused])
   return (
     <div className="terminal-pane" hidden={!active}>
       {status && <div className="terminal-status" role="status">{status}</div>}
-      <div className="terminal-screen" ref={container} />
+      <div className="terminal-screen" ref={container} onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (terminalRef.current?.hasSelection()) void copySelection()
+      }} />
     </div>
   )
 }

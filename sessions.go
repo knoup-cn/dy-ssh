@@ -277,12 +277,9 @@ func (m *sessionManager) attach(server *plugin.Server, store *pluginstore.Store[
 		if err != nil {
 			return nil, err
 		}
-		program, args := "ssh", sshArgs(c)
-		if c.Kind == "wsl" {
-			program, args, err = wslCommand(detectEnvironment(ctx), c.Distribution)
-			if err != nil {
-				return nil, err
-			}
+		program, args, err := connectionCommand(ctx, c)
+		if err != nil {
+			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err

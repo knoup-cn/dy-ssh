@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"runtime"
 
 	"github.com/knoup-cn/dockyard/pkg/plugin"
 	"github.com/knoup-cn/dockyard/pkg/uibridge"
@@ -27,7 +28,11 @@ func main() {
 		if err := synchronizeWSL(ctx); err != nil {
 			return nil, err
 		}
-		return store.List()
+		items, err := store.List()
+		if err == nil && runtime.GOOS == "windows" {
+			items = append(items, powershellConnection())
+		}
+		return items, err
 	})
 	s.Handle("ssh.save", func(ctx context.Context, p json.RawMessage) (any, error) {
 		var c Connection
@@ -35,6 +40,27 @@ func main() {
 			return nil, err
 		}
 		return saveConnection(store, c)
+	})
+	s.Handle("ssh.group.delete", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var v struct {
+			Group             string `json:"group"`
+			DeleteConnections bool   `json:"deleteConnections"`
+		}
+		if err := plugin.DecodeParams(p, &v); err != nil {
+			return nil, err
+		}
+		count, err := removeGroup(store, v.Group, v.DeleteConnections)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"affected": count}, nil
+	})
+	s.Handle("ssh.test", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var c Connection
+		if err := plugin.DecodeParams(p, &c); err != nil {
+			return nil, err
+		}
+		return probeConnection(ctx, c)
 	})
 	s.Handle("ssh.delete", func(ctx context.Context, p json.RawMessage) (any, error) {
 		var v struct {
@@ -61,12 +87,9 @@ func main() {
 			if err != nil {
 				return nil, err
 			}
-			program, args := "ssh", sshArgs(c)
-			if c.Kind == "wsl" {
-				program, args, err = wslCommand(detectEnvironment(ctx), c.Distribution)
-				if err != nil {
-					return nil, err
-				}
+			program, args, err := connectionCommand(ctx, c)
+			if err != nil {
+				return nil, err
 			}
 			if m == "ssh.open" {
 				if err := openTerminal(program, args); err != nil {

@@ -15,6 +15,7 @@
         "ssh.list",
         "ssh.save",
         "ssh.delete",
+        "ssh.group.delete",
         "ssh.command",
         "ssh.open",
         "ssh.environment",
@@ -23,7 +24,8 @@
         "ssh.session.read",
         "ssh.session.write",
         "ssh.session.resize",
-        "ssh.session.close"
+        "ssh.session.close",
+        "ssh.test"
       ]
     }
   ],

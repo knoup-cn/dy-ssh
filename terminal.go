@@ -72,7 +72,7 @@ func openTerminal(program string, args []string) error {
 		if runtime.GOOS == "linux" {
 			env := detectEnvironment(context.Background())
 			if env.WSLVersion == 2 && env.Distribution != "" {
-				wslArgs := []string{"--distribution", env.Distribution}
+				wslArgs := []string{"--distribution", env.Distribution, "--cd", "~"}
 				if current, err := user.Current(); err == nil {
 					wslArgs = append(wslArgs, "--user", current.Username)
 				}

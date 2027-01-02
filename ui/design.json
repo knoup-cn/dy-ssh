@@ -1,0 +1,6 @@
+{
+  "screens": {
+    "mobile": "650px",
+    "compact": "1000px"
+  }
+}

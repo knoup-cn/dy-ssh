@@ -20,13 +20,18 @@
 - 首次打开自动将检测到的 WSL2 发行版加入“全部连接”的 `WSL` 分组，双击条目或按回车打开终端。每次打开或刷新同步系统发行版；条目不能手动编辑或删除，仅在系统移除发行版后消失。检测失败时保留已有条目。宿主在 WSL2 内运行时添加当前发行版，并打开该发行版的新终端。
 - Windows 优先用 Windows Terminal，缺失时用 PowerShell；macOS 使用 Terminal；Linux 使用 x-terminal-emulator、GNOME Terminal、Konsole、XFCE Terminal 或 xterm。WSL2 宿主优先调用 Windows Terminal，通过 `wsl.exe --distribution <当前发行版> --exec ...` 打开终端或执行 SSH，保留 Linux 用户、密钥路径和 SSH 配置。缺少 Windows Terminal 时通过 PowerShell 新窗口启动；Windows PATH 未导入 WSL 时也会查找标准挂载路径。Windows 互操作不可用时再尝试 Linux 图形终端。
 
+分组标题右侧的删除按钮可删除分组。确认框默认保留连接并移到未分组；勾选“同时删除组内连接”后会删除该组全部 SSH 连接（包括搜索时隐藏的连接）。WSL 和本地终端由系统管理，不提供分组删除。
+
 ## 开发和打包
+
+前端使用 React、TypeScript、Tailwind CSS 3 和 PostCSS。共享颜色、字号、间距和尺寸定义在 `ui/src/theme.css`，断点定义在 `ui/design.json`，组件与终端通过这些变量复用主题。Tailwind 关闭 Preflight 重置，保留组件样式；弹窗、菜单、消息、连接图标和拆分菜单复用 `ui/src/components.tsx`，产品限制与传输设置集中在 `ui/src/config.ts`。
 
 需要 Go 1.24+、Node 22+、Python 3。Dockyard SDK 固定为 `v0.3.0`，随源码存放在 `vendor/`，默认构建无需相邻 Dockyard 目录。安装 ZIP 不依赖源码或本机 SDK。
 
 ```bash
 cd ui
 npm ci
+npm test
 npm run build
 cd ..
 go test -race ./...
@@ -39,20 +44,17 @@ python3 scripts/package.py
 
 在 Dockyard 首页点击“安装应用”，选择 `dist/ssh-0.1.0-<os>-<arch>.zip`。宿主在 WSL 中运行时选择 Linux 包。安装后打开“SSH 连接”，在首次业务调用时按宿主提示授权文件、进程和网络访问。
 
-本地开发预览使用实际插件进程和隔离 iframe：
-
-```bash
-python3 scripts/preview.py
-# http://127.0.0.1:4173
-```
-
-预览使用临时数据目录，退出后删除数据；为了便于 UI 检查，预览禁止外部终端启动，剪贴板和文件选择仅作空响应。生产环境使用真实宿主桥接。
-
 使用宿主安装器在临时目录验证本平台 ZIP，不影响日常 Dockyard 目录：
 
 ```bash
 go run ./cmd/check-package dist/ssh-0.1.0-linux-amd64.zip
 ```
+
+## 开发者模式：构建并重启
+
+将本插件源码目录加入宿主的开发目录，在开发者模式中选择“SSH 连接”，点击“构建并重启”。`dockyard-dev.json` 先用 Node 运行 TypeScript 和 Vite，再运行 `go run ./cmd/build-dev`，生成当前架构的 Linux `dockyard-ssh` 和 Windows `dockyard-ssh.exe`；macOS 另保留本机程序。宿主按自身平台自动选择兼容的启动文件，不需要修改源码清单。可执行文件由本机生成，不提交到 Git。
+
+构建环境需要 Go 1.24+、Node 22+，并已在同一构建环境执行 `cd ui && npm ci` 准备前端依赖。直接使用 Node 启动构建工具，避免依赖 Windows `npm.cmd` 或 shell 的工作目录处理。Windows 宿主访问 WSL 源码时，开发目录使用 `\\wsl.localhost\Ubuntu\home\ubuntu\code\knoup\plugins\ssh`。仅点击“重启应用”不会执行构建步骤。
 
 ## GitHub CI：打标签生成安装包
 
@@ -107,6 +109,10 @@ Linux / WSL2 环境已实际识别。终端 argv 通过受控替代终端验证�
 
 ## 内置终端
 
-双击连接或点击“连接”打开应用内终端，最多同时保留 8 个连接标签页。返回连接列表会保留会话；关闭标签页终止对应会话。终端输入不经过 shell 拼接，输出按字节编码，前端等待 xterm.js 渲染后读取下一批数据。后端输出队列最多 16 个 8KiB 数据块，通过背压限制内存；前端回滚最多 5000 行。页面离开后无请求的会话会在 90–105 秒内清理，插件正常退出时立即清理全部会话。
+双击连接或点击“连接”打开应用内终端，最多同时保留 8 个终端标签页。标签右键“复制会话”为相同连接创建独立终端；新会话重新登录，不复制已有终端内容或运行状态。返回连接列表会保留会话；关闭标签页终止对应会话。终端输入不经过 shell 拼接，输出按字节编码，前端等待 xterm.js 渲染后读取下一批数据。后端输出队列最多 16 个 8KiB 数据块，通过背压限制内存；前端回滚最多 5000 行。页面离开后无请求的会话会在 90–105 秒内清理，插件正常退出时立即清理全部会话。
 
 目前不包含 Agent 面板或命令生成。内置会话的输入接口可供后续命令回填复用。
+
+## 工作区与分屏
+
+顶层标签代表工作区。右键“向右拆分”或“向下拆分”在当前工作区为选中的连接新建独立终端，原会话继续运行；每个工作区最多四个窗格，总共最多八个终端。两窗格支持拖动分隔线或用方向键调整比例，三至四窗格采用网格布局。点击窗格切换焦点，关闭窗格后其余区域自动填充；关闭最后一个窗格会关闭工作区。标签支持拖动排序、重命名和关闭；“复制工作区”新建一个单终端工作区，不复制运行中的状态。

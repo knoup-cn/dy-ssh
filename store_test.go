@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"github.com/knoup-cn/dockyard/pkg/plugin"
 	"os"
 	"os/exec"
@@ -204,7 +205,7 @@ func TestWSLCommands(t *testing.T) {
 		name, program string
 		args          []string
 	}{
-		{Environment{OS: "windows", Distributions: []Distribution{{Name: "My Distro", Version: 2}}}, "My Distro", "wsl.exe", []string{"--distribution", "My Distro"}},
+		{Environment{OS: "windows", Distributions: []Distribution{{Name: "My Distro", Version: 2}}}, "My Distro", "wsl.exe", []string{"--distribution", "My Distro", "--cd", "~"}},
 		{Environment{OS: "linux", WSLVersion: 2, Distribution: "Ubuntu"}, "Ubuntu", "/bin/bash", []string{"-l"}},
 	} {
 		program, args, err := wslCommand(tc.env, tc.name)
@@ -217,5 +218,64 @@ func TestWSLCommands(t *testing.T) {
 	}
 	if _, _, err := wslCommand(Environment{OS: "windows", Distributions: []Distribution{{Name: "Old", Version: 1}}}, "Old"); err == nil {
 		t.Fatal("WSL1 accepted")
+	}
+}
+
+func TestRemoveGroup(t *testing.T) {
+	for _, deleteConnections := range []bool{false, true} {
+		t.Run(fmt.Sprint(deleteConnections), func(t *testing.T) {
+			dir := t.TempDir()
+			s := newConnectionStore(dir)
+			for _, c := range []Connection{
+				{Name: "one", Host: "example.com", Group: "work", Favorite: true, Identity: "/key"},
+				{Name: "two", Host: "other.example.com", Group: "work"},
+				{Name: "other", Host: "example.com", Group: "other"},
+				{Name: "ungrouped", Host: "example.com"},
+				{Kind: "wsl", Name: "Ubuntu", Distribution: "Ubuntu", Group: "work"},
+			} {
+				if _, err := s.Save(c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := removeGroup(s, "", deleteConnections); err == nil {
+				t.Fatal("empty group accepted")
+			}
+			count, err := removeGroup(s, "work", deleteConnections)
+			if err != nil || count != 2 {
+				t.Fatalf("count=%d err=%v", count, err)
+			}
+			items, err := newConnectionStore(dir).List()
+			want := 5
+			if deleteConnections {
+				want = 3
+			}
+			if err != nil || len(items) != want {
+				t.Fatalf("items=%v err=%v", items, err)
+			}
+			for _, c := range items {
+				switch c.Name {
+				case "one":
+					if deleteConnections || c.Group != "" || !c.Favorite || c.Identity != "/key" {
+						t.Fatalf("connection changed: %+v", c)
+					}
+				case "two":
+					if deleteConnections || c.Group != "" {
+						t.Fatalf("connection changed: %+v", c)
+					}
+				case "Ubuntu":
+					if c.Group != "work" {
+						t.Fatal("system terminal changed")
+					}
+				case "other":
+					if c.Group != "other" {
+						t.Fatal("other group changed")
+					}
+				}
+			}
+			count, err = removeGroup(s, "work", deleteConnections)
+			if err != nil || count != 0 {
+				t.Fatalf("repeat count=%d err=%v", count, err)
+			}
+		})
 	}
 }

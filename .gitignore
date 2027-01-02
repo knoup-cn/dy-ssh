@@ -3,3 +3,4 @@ ui/dist/
 dist/
 /dockyard-ssh
 /dockyard-ssh.exe
+/dockyard-ssh-linux

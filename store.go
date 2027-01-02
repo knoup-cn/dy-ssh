@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 
 	"github.com/knoup-cn/dockyard/pkg/plugin"
@@ -75,6 +76,9 @@ func mapStoreError(err error) error {
 }
 
 func saveConnection(store *pluginstore.Store[Connection], c Connection) (Connection, error) {
+	if c.ID == powershellID || c.Kind == "powershell" {
+		return c, plugin.InvalidParamsf("本地终端由系统管理")
+	}
 	if c.ID != "" {
 		existing, err := findConnection(store, c.ID)
 		if err != nil {
@@ -100,13 +104,44 @@ func removeConnection(store *pluginstore.Store[Connection], id string) error {
 	if err != nil {
 		return err
 	}
-	if c.Kind == "wsl" {
+	if c.Kind == "wsl" || c.Kind == "powershell" {
 		return plugin.InvalidParamsf("WSL 连接不能手动删除，请在系统中移除发行版后刷新")
 	}
 	return mapStoreError(store.Remove(id))
 }
 
 func findConnection(store *pluginstore.Store[Connection], id string) (Connection, error) {
+	if id == powershellID && runtime.GOOS == "windows" {
+		return powershellConnection(), nil
+	}
 	c, err := store.Find(id)
 	return c, mapStoreError(err)
+}
+
+// removeGroup preserves system-managed terminals and only changes matching SSH connections.
+func removeGroup(store *pluginstore.Store[Connection], group string, deleteConnections bool) (int, error) {
+	if strings.TrimSpace(group) == "" {
+		return 0, plugin.InvalidParamsf("请选择有效分组")
+	}
+	items, err := store.List()
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, c := range items {
+		if c.Group != group || (c.Kind != "" && c.Kind != "ssh") {
+			continue
+		}
+		if deleteConnections {
+			err = store.Remove(c.ID)
+		} else {
+			c.Group = ""
+			_, err = store.Save(c)
+		}
+		if err != nil {
+			return count, mapStoreError(err)
+		}
+		count++
+	}
+	return count, nil
 }
